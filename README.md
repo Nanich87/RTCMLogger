@@ -20,6 +20,10 @@ phone with an embedded [RTKLIB](https://github.com/rtklibexplorer/RTKLIB) engine
 Results depend on the phone: many models report no usable carrier phase, in which
 case only the code-only DGNSS mode is useful.
 
+## Download
+
+Get the signed APK from the [latest release](https://github.com/Nanich87/RTCMLogger/releases/latest).
+
 ## Requirements
 
 - Android 7.0 (API 24) or newer, on a phone that exposes raw GNSS measurements
@@ -40,9 +44,13 @@ Or open `RTCMLogger.sln` in Visual Studio, select the phone and run.
 ### GitHub Actions
 
 [`.github/workflows/build.yml`](.github/workflows/build.yml) builds a Release APK on every
-push to `main`, `v*` tag and pull request, or when started manually. Download it from the
+push to `main` and pull request, or when started manually. Download it from the
 run's *Artifacts* (`RTCMLogger-apk`). The APK is signed with a temporary debug key that
 changes between runs, so uninstall the previous build before installing a new one.
+
+Pushing a version tag such as `v1.2.3` runs
+[`release.yml`](.github/workflows/release.yml), which publishes a release with an APK signed with
+the permanent key from the repository secrets. Release notes are read from `docs/releases/<tag>.md`.
 
 ### Native library
 
