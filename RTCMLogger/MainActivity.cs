@@ -1,0 +1,593 @@
+namespace RTCMLogger
+{
+    using Android;
+    using Android.Content;
+    using Android.Content.PM;
+    using Android.Graphics.Drawables;
+    using Android.Locations;
+    using Android.OS;
+    using Android.Runtime;
+    using Android.Views;
+    using Android.Widget;
+
+    [Activity(Label = "@string/app_name", MainLauncher = true, Theme = "@style/AppTheme", WindowSoftInputMode = SoftInput.AdjustResize)]
+    public class MainActivity : Activity, ILocationListener
+    {
+        const int ReqLocation = 1;
+        const int TcpPort = 5000;
+
+        TextView _state;
+        TextView _fix;
+        TextView _errors;
+        TextView _valSats, _valRatio, _valAge, _valEpochs, _valSignals, _valClients;
+        TextView _position;
+        TextView _stream;
+        TextView _diag;
+        Button _toggle;
+        Handler _ui;
+        LocationManager _lm;
+        AndroidGnssAdapter _adapter;
+        RtcmStreamServer _server;
+        RtkEngine _rtk;
+        CompoundButton _chkRtk;
+        CompoundButton _chkDgnss;
+        CompoundButton _chkMock;
+        MockLocationPublisher _mock;
+        EditText _edHost;
+        EditText _edPort;
+        EditText _edMount;
+        EditText _edEph;
+        EditText _edUser;
+        EditText _edPass;
+        string _rtkError;
+        int _tickCount;
+        string _conf;
+        string _path;
+        long _bytes;
+        string _lastFix = "-";
+        bool _running;
+        bool _waiting;
+        string _error;
+
+        protected override void OnCreate(Bundle savedInstanceState)
+        {
+            base.OnCreate(savedInstanceState);
+            SetContentView(Resource.Layout.activity_main);
+            Window.AddFlags(WindowManagerFlags.KeepScreenOn);
+
+            _state = FindViewById<TextView>(Resource.Id.txtState);
+            _fix = FindViewById<TextView>(Resource.Id.txtFix);
+            _errors = FindViewById<TextView>(Resource.Id.txtErrors);
+            _valSats = FindViewById<TextView>(Resource.Id.valSats);
+            _valRatio = FindViewById<TextView>(Resource.Id.valRatio);
+            _valAge = FindViewById<TextView>(Resource.Id.valAge);
+            _valEpochs = FindViewById<TextView>(Resource.Id.valEpochs);
+            _valSignals = FindViewById<TextView>(Resource.Id.valSignals);
+            _valClients = FindViewById<TextView>(Resource.Id.valClients);
+            _position = FindViewById<TextView>(Resource.Id.txtPosition);
+            _stream = FindViewById<TextView>(Resource.Id.txtStream);
+            _diag = FindViewById<TextView>(Resource.Id.txtDiag);
+            _toggle = FindViewById<Button>(Resource.Id.btnToggle);
+            _chkRtk = FindViewById<CompoundButton>(Resource.Id.chkRtk);
+            _chkDgnss = FindViewById<CompoundButton>(Resource.Id.chkDgnss);
+            _chkMock = FindViewById<CompoundButton>(Resource.Id.chkMock);
+            SetupCollapsible(Resource.Id.hdrDiag, _diag);
+            SetupCollapsible(Resource.Id.hdrHelp, FindViewById<TextView>(Resource.Id.txtHelp));
+            _edHost = FindViewById<EditText>(Resource.Id.edHost);
+            _edPort = FindViewById<EditText>(Resource.Id.edPort);
+            _edMount = FindViewById<EditText>(Resource.Id.edMount);
+            _edEph = FindViewById<EditText>(Resource.Id.edEph);
+            _edUser = FindViewById<EditText>(Resource.Id.edUser);
+            _edPass = FindViewById<EditText>(Resource.Id.edPass);
+            LoadPrefs();
+            _ui = new Handler(Looper.MainLooper);
+            _toggle.Click += (s, e) =>
+            {
+                if (_running)
+                {
+                    Stop();
+                }
+                else
+                {
+                    Start();
+                }
+            };
+
+            Render();
+        }
+
+        void LoadPrefs()
+        {
+            ISharedPreferences p = GetSharedPreferences("rtk", FileCreationMode.Private);
+            _chkRtk.Checked = p.GetBoolean("enabled", false);
+            _chkDgnss.Checked = p.GetBoolean("dgnss", true);
+            _chkMock.Checked = p.GetBoolean("mock", false);
+            _edHost.Text = p.GetString("host", string.Empty);
+            _edPort.Text = p.GetString("port", "2101");
+            _edMount.Text = p.GetString("mount", string.Empty);
+            _edEph.Text = p.GetString("eph", string.Empty);
+            _edUser.Text = p.GetString("user", string.Empty);
+            _edPass.Text = p.GetString("pass", string.Empty);
+        }
+
+        void SavePrefs()
+        {
+            ISharedPreferencesEditor e = GetSharedPreferences("rtk", FileCreationMode.Private).Edit();
+            e.PutBoolean("enabled", _chkRtk.Checked);
+            e.PutBoolean("dgnss", _chkDgnss.Checked);
+            e.PutBoolean("mock", _chkMock.Checked);
+            e.PutString("host", _edHost.Text);
+            e.PutString("port", _edPort.Text);
+            e.PutString("mount", _edMount.Text);
+            e.PutString("eph", _edEph.Text);
+            e.PutString("user", _edUser.Text);
+            e.PutString("pass", _edPass.Text);
+            e.Apply();
+        }
+
+        string BuildBasePath(string mountText)
+        {
+            string host = (_edHost.Text ?? string.Empty).Trim();
+            string port = (_edPort.Text ?? string.Empty).Trim();
+            string mount = (mountText ?? string.Empty).Trim().TrimStart('/');
+            string user = (_edUser.Text ?? string.Empty).Trim();
+            string pass = _edPass.Text ?? string.Empty;
+
+            if (host.Length == 0 || mount.Length == 0)
+            {
+                throw new InvalidOperationException("NTRIP host and mountpoint are required");
+            }
+
+            if (port.Length == 0)
+            {
+                port = "2101";
+            }
+
+            // RTKLIB path syntax: user:password@host:port/mountpoint  (do not use '@' or ':' in user/password)
+            return $"{user}:{pass}@{host}:{port}/{mount}";
+        }
+
+        void StartRtk(string dir)
+        {
+            _rtkError = null;
+            _conf = null;
+
+            if (!_chkRtk.Checked)
+            {
+                return;
+            }
+
+            try
+            {
+                SavePrefs();
+                string conf = Path.Combine(dir, "rtk.conf");
+                if (File.Exists(conf))
+                {
+                    _conf = conf;
+                }
+
+                _rtk = new RtkEngine();
+                string eph = (_edEph.Text ?? string.Empty).Trim().Length > 0 ? BuildBasePath(_edEph.Text) : null;
+                _rtk.Start(_conf, TcpPort, BuildBasePath(_edMount.Text), eph, _chkDgnss.Checked);
+            }
+            catch (Exception ex)
+            {
+                _rtkError = ex.GetType().Name + ": " + ex.Message;
+
+                try
+                {
+                    _rtk?.Dispose();
+                }
+                catch
+                {
+                }
+
+                _rtk = null;
+            }
+        }
+
+        void Start()
+        {
+            if (CheckSelfPermission(Manifest.Permission.AccessFineLocation) != Permission.Granted)
+            {
+                // Android 12+ ignores a request for FINE alone: both must be requested together
+                _error = null;
+                _waiting = true;
+                Render();
+                RequestPermissions(new[] { Manifest.Permission.AccessFineLocation, Manifest.Permission.AccessCoarseLocation }, ReqLocation);
+                return;
+            }
+
+            try
+            {
+                string dir = GetExternalFilesDir(null)?.AbsolutePath ?? FilesDir.AbsolutePath;
+                _path = Path.Combine(dir, $"rover_{DateTime.Now:yyyyMMdd_HHmmss}.rtcm3");
+                _bytes = 0; _error = null;
+
+                _server = new RtcmStreamServer(TcpPort, _path);
+                StartRtk(dir);
+                _mock = _chkMock.Checked ? new MockLocationPublisher((LocationManager)GetSystemService(LocationService)) : null;
+                _adapter = new AndroidGnssAdapter();
+                _adapter.RtcmReady += data =>
+                {
+                    Interlocked.Add(ref _bytes, data.Length);
+                    _server.Send(data);
+                };
+
+                _lm = (LocationManager)GetSystemService(LocationService);
+                // keep the GNSS engine running (like Google's GnssLogger) and show the phone's own fix for comparison
+                _lm.RequestLocationUpdates(LocationManager.GpsProvider, 1000, 0, this);
+                AndroidGnssAdapter.Register(_lm, _adapter);
+
+                _running = true;
+                _ui.PostDelayed(Tick, 1000);
+            }
+            catch (Exception ex)
+            {
+                _error = ex.GetType().Name + ": " + ex.Message;
+                Stop();
+            }
+
+            Render();
+        }
+
+        void Stop()
+        {
+            SaveDiag();
+
+            try
+            {
+                _mock?.Stop();
+            }
+            catch
+            {
+            }
+
+            _mock = null;
+
+            try
+            {
+                _rtk?.Dispose();
+            }
+            catch
+            {
+            }
+
+            _rtk = null;
+
+            try
+            {
+                if (_adapter != null)
+                {
+                    _lm?.UnregisterGnssMeasurementsCallback(_adapter);
+                }
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                _lm?.RemoveUpdates(this);
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                _adapter?.Dispose();
+            }
+            catch
+            {
+            }
+
+            try
+            {
+                _server?.Dispose();
+            }
+            catch
+            {
+            }
+
+            _adapter = null; _server = null;
+            _running = false;
+            Render();
+        }
+
+        void Tick()
+        {
+            if (!_running)
+            {
+                return;
+            }
+
+            if (_mock != null && _rtk != null && _rtk.TryGetSolution(out RtkwSolution ms))
+            {
+                _mock.Update(ms);
+            }
+
+            Render();
+            _tickCount++;
+            if (_tickCount % 10 == 0)
+            {
+                SaveDiag();
+            }
+
+            _ui.PostDelayed(Tick, 1000);
+        }
+
+        void SaveDiag()
+        {
+            try
+            {
+                if (_adapter != null && _path != null)
+                {
+                    File.WriteAllText(_path + ".diag.txt", "mode: " + _adapter.RegisterMode + "\n" + _adapter.Diag);
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        void SetupCollapsible(int headerId, View body)
+        {
+            TextView header = FindViewById<TextView>(headerId);
+            string title = header.Text.Substring(1).TrimStart();
+            header.Click += (s, e) =>
+            {
+                bool show = body.Visibility != ViewStates.Visible;
+                body.Visibility = show ? ViewStates.Visible : ViewStates.Gone;
+                header.Text = (show ? "▾  " : "▸  ") + title;
+                Render();
+            };
+        }
+
+        static string FormatBytes(long b)
+        {
+            if (b < 1024)
+            {
+                return b + " B";
+            }
+
+            if (b < 1024 * 1024)
+            {
+                return (b / 1024.0).ToString("F1") + " KB";
+            }
+
+            return (b / (1024.0 * 1024.0)).ToString("F2") + " MB";
+        }
+
+        int FixColor(int stat)
+        {
+            int id;
+            switch (stat)
+            {
+                case 1: id = Resource.Color.fix_fix; break;
+                case 2: id = Resource.Color.fix_float; break;
+                case 3:
+                case 4: id = Resource.Color.fix_dgps; break;
+                case 5:
+                case 6: id = Resource.Color.fix_single; break;
+                default: id = Resource.Color.fix_none; break;
+            }
+
+            return GetColor(id);
+        }
+
+        void SetBadge(string text, int color)
+        {
+            _fix.Text = text;
+            (_fix.Background.Mutate() as GradientDrawable)?.SetColor(color);
+        }
+
+        void Render()
+        {
+            // header + primary button
+            _state.Text = _running ? "Running" : (_waiting ? "Waiting for location permission…" : "Stopped");
+            _toggle.Text = _running ? "Stop" : "Start";
+            (_toggle.Background.Mutate() as RippleDrawable)?.GetDrawable(0)?.Mutate().SetTint(GetColor(_running ? Resource.Color.stop : Resource.Color.start));
+
+            // settings can't change while a session runs
+            foreach (View v in new View[] { _edHost, _edPort, _edMount, _edEph, _edUser, _edPass, _chkRtk, _chkDgnss, _chkMock })
+            {
+                v.Enabled = !_running;
+                v.Alpha = _running ? 0.55f : 1f;
+            }
+
+            // errors
+            var err = new System.Text.StringBuilder();
+            if (_error != null)
+            {
+                err.AppendLine(_error);
+            }
+
+            if (_rtkError != null)
+            {
+                err.AppendLine("RTK: " + _rtkError);
+            }
+
+            if (_adapter?.LastError != null)
+            {
+                err.AppendLine("GNSS: " + _adapter.LastError);
+            }
+
+            RtkwSolution r = default;
+            bool hasSol = _rtk != null && _rtk.TryGetSolution(out r);
+            if (hasSol && r.BaseObs > 0 && r.NavMsgs == 0)
+            {
+                err.AppendLine("Base mountpoint sends no ephemeris (RTCM 1019/1020/1045/1046) – no solution is possible. Set an ephemeris mountpoint.");
+            }
+
+            _errors.Text = err.ToString().TrimEnd();
+            _errors.Visibility = err.Length > 0 ? ViewStates.Visible : ViewStates.Gone;
+
+            RenderPosition(hasSol, r);
+            RenderStream();
+            RenderDiag(hasSol, r);
+        }
+
+        void RenderPosition(bool hasSol, RtkwSolution r)
+        {
+            if (!hasSol)
+            {
+                SetBadge(_running && _rtk == null ? "RTK OFF" : "NO FIX", GetColor(Resource.Color.fix_none));
+                _valSats.Text = _valRatio.Text = _valAge.Text = "-";
+                _position.Text = "phone   " + _lastFix;
+                return;
+            }
+
+            SetBadge(r.StatText, FixColor(r.Stat));
+            _valSats.Text = r.Ns.ToString();
+            _valRatio.Text = r.Ratio.ToString("F1");
+            _valAge.Text = r.Age.ToString("F1");
+
+            var sb = new System.Text.StringBuilder();
+            if (r.Stat != 0)
+            {
+                sb.AppendLine($"lat     {r.Lat:F9}");
+                sb.AppendLine($"lon     {r.Lon:F9}");
+                sb.AppendLine($"height  {r.Height:F3} m");
+                sb.AppendLine($"σ E/N/U {r.Sde:F3} / {r.Sdn:F3} / {r.Sdu:F3} m");
+                sb.AppendLine($"base    {r.Baseline / 1000.0:F3} km");
+            }
+            else
+            {
+                sb.AppendLine("No solution yet");
+            }
+
+            sb.Append("phone   " + _lastFix);
+            _position.Text = sb.ToString();
+        }
+
+        void RenderStream()
+        {
+            if (_adapter == null)
+            {
+                _valEpochs.Text = _valSignals.Text = _valClients.Text = "-";
+                _stream.Text = _path != null ? "last file\n" + _path : "Press Start to begin logging";
+                return;
+            }
+
+            _valEpochs.Text = _adapter.EpochsSent.ToString();
+            _valSignals.Text = _adapter.LastSignalCount.ToString();
+            _valClients.Text = (_server?.ClientCount ?? 0).ToString();
+
+            var sb = new System.Text.StringBuilder();
+            sb.AppendLine($"logged  {FormatBytes(Interlocked.Read(ref _bytes))}");
+            sb.AppendLine($"tcp     port {TcpPort}");
+            sb.AppendLine($"gnss    {_adapter.RegisterMode}");
+            if (_mock != null)
+            {
+                sb.AppendLine($"mock    {_mock.Status}");
+            }
+
+            sb.Append($"file    {Path.GetFileName(_path)}");
+            _stream.Text = sb.ToString();
+        }
+
+        void RenderDiag(bool hasSol, RtkwSolution r)
+        {
+            if (_diag.Visibility != ViewStates.Visible)
+            {
+                return;
+            }
+
+            var sb = new System.Text.StringBuilder();
+            if (hasSol)
+            {
+                sb.AppendLine($"rover  state {r.RovState}  {r.RovBytes} B  obs {r.RovObs}");
+                sb.AppendLine($"base   state {r.BaseState}  {r.BaseBytes} B  obs {r.BaseObs}");
+                sb.AppendLine($"nav    {r.NavMsgs} messages");
+                sb.AppendLine($"time   week {r.Week}  tow {r.Tow:F1}");
+                if (r.MsgText.Length > 0)
+                {
+                    sb.AppendLine("streams " + r.MsgText);
+                }
+
+                if (_conf != null)
+                {
+                    sb.AppendLine("conf   " + _conf);
+                }
+
+                sb.AppendLine();
+            }
+
+            if (_adapter != null)
+            {
+                sb.Append(_adapter.Diag);
+            }
+
+            if (_path != null)
+            {
+                sb.AppendLine();
+                sb.Append(_path);
+            }
+
+            _diag.Text = sb.Length > 0 ? sb.ToString().TrimEnd() : "No data";
+        }
+
+        public override void OnRequestPermissionsResult(int requestCode, string[] permissions, [GeneratedEnum] Permission[] grantResults)
+        {
+            base.OnRequestPermissionsResult(requestCode, permissions, grantResults);
+            _waiting = false;
+            if (requestCode != ReqLocation)
+            {
+                return;
+            }
+
+            if (CheckSelfPermission(Manifest.Permission.AccessFineLocation) == Permission.Granted)
+            {
+                Start();
+            }
+            else if (CheckSelfPermission(Manifest.Permission.AccessCoarseLocation) == Permission.Granted)
+            {
+                _error = "only APPROXIMATE location was granted - choose 'Precise' (or enable it in the app's settings)";
+                Render();
+            }
+            else
+            {
+                _error = "location permission denied (Settings > Apps > RTCMLogger > Permissions)";
+                Render();
+            }
+        }
+
+        protected override void OnDestroy()
+        {
+            if (_running)
+            {
+                Stop();
+            }
+
+            base.OnDestroy();
+        }
+
+        // ILocationListener
+        public void OnLocationChanged(Location location)
+        {
+            _lastFix = $"{location.Latitude:F6}, {location.Longitude:F6}  ±{location.Accuracy:F1} m";
+
+            // the NTRIP caster (VRS / nearest base) drops clients that never report a position
+            try
+            {
+                _rtk?.SetPosition(location.Latitude, location.Longitude, location.HasAltitude ? location.Altitude : 0.0);
+            }
+            catch
+            {
+            }
+        }
+
+        public void OnProviderDisabled(string provider)
+        {
+        }
+
+        public void OnProviderEnabled(string provider)
+        {
+        }
+
+        public void OnStatusChanged(string provider, [GeneratedEnum] Availability status, Bundle extras)
+        {
+        }
+    }
+}

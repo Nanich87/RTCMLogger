@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="bg">#0D1117</color>
+    <color name="card">#161B22</color>
+    <color name="text">#E6EDF3</color>
+    <color name="text_muted">#8B949E</color>
+    <color name="divider">#30363D</color>
+    <color name="accent">#58A6FF</color>
+    <color name="input_bg">#0D1117</color>
+    <color name="start">#238636</color>
+    <color name="stop">#DA3633</color>
+    <color name="error_bg">#3D1418</color>
+    <color name="error_text">#FF9492</color>
+    <color name="fix_fix">#2EA043</color>
+    <color name="fix_float">#D29922</color>
+    <color name="fix_dgps">#388BFD</color>
+    <color name="fix_single">#A371F7</color>
+    <color name="fix_none">#6E7681</color>
+</resources>

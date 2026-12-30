@@ -1,0 +1,104 @@
+# RTCMLogger
+
+**English** | [Български](README.bg.md)
+
+[![Build](https://github.com/Nanich87/RTCMLogger/actions/workflows/build.yml/badge.svg)](https://github.com/Nanich87/RTCMLogger/actions/workflows/build.yml)
+
+Android app (.NET for Android, C#) that reads the phone's raw GNSS measurements,
+encodes them as RTCM 3 MSM7 and, optionally, computes a DGNSS/RTK position on the
+phone with an embedded [RTKLIB](https://github.com/rtklibexplorer/RTKLIB) engine.
+
+## Features
+
+- Raw measurements for GPS, GLONASS, Galileo, QZSS and BeiDou
+- Recording to an `.rtcm3` file, with a `.diag.txt` file of signal statistics
+- Live RTCM 3 stream over TCP port 5000, e.g. for RTKNAVI
+- On-device positioning with corrections from an NTRIP caster: kinematic RTK or code-only DGNSS
+- Optional separate ephemeris mountpoint on the same caster
+- Optional publishing of the solution as Android's mock GPS location
+
+Results depend on the phone: many models report no usable carrier phase, in which
+case only the code-only DGNSS mode is useful.
+
+## Requirements
+
+- Android 7.0 (API 24) or newer, on a phone that exposes raw GNSS measurements
+- .NET 9 SDK with the `android` workload, or Visual Studio 2022 with the .NET mobile workload
+- Only to rebuild the native library: Windows and Android NDK r18 or newer
+
+## Build
+
+```powershell
+git clone https://github.com/Nanich87/RTCMLogger.git
+cd RTCMLogger
+dotnet workload install android
+dotnet build RTCMLogger.sln -c Debug
+```
+
+Or open `RTCMLogger.sln` in Visual Studio, select the phone and run.
+
+### GitHub Actions
+
+[`.github/workflows/build.yml`](.github/workflows/build.yml) builds a Release APK on every
+push to `main`, `v*` tag and pull request, or when started manually. Download it from the
+run's *Artifacts* (`RTCMLogger-apk`). The APK is signed with a temporary debug key that
+changes between runs, so uninstall the previous build before installing a new one.
+
+### Native library
+
+Prebuilt `librtklib_enc.so` files for `arm64-v8a` and `x86_64` are included.
+Rebuild them after changing anything in `native/`:
+
+```powershell
+.\build_so.cmd
+```
+
+The script clones RTKLIB into `third_party/` if it is missing, finds an installed
+NDK (or offers to download one) and writes to `RTCMLogger/libs/<abi>/`.
+It takes the current RTKLIB `main`; the last checkout used here was commit
+`755e6379ae600e71980b6b20d846d6d35ca8a1aa`.
+
+## Usage
+
+1. Press **Start** and grant *precise* location.
+2. For on-device positioning, enable **Compute RTK on the phone** and fill in the NTRIP
+   host, port, mountpoint, user and password. The user and password must not contain `@` or `:`.
+3. If the base sends no ephemeris (RTCM 1019/1020/1045/1046), set an ephemeris mountpoint.
+4. For mock location, select the app under *Developer options > Select mock location app*.
+
+An RTKLIB configuration file named `rtk.conf` in the app's external files directory
+replaces the built-in processing defaults.
+
+### Connect from a PC
+
+```
+adb forward tcp:5000 tcp:5000
+```
+
+In RTKNAVI, set the rover input to *TCP Client*, `localhost:5000`, format *RTCM 3*.
+
+## Privacy and security
+
+- `.rtcm3` recordings contain raw measurements from which your position can be computed.
+- While running, the TCP stream is unauthenticated and listens on all network interfaces,
+  so other devices on the same network can read it.
+- NTRIP credentials are stored unencrypted in the app's private preferences.
+
+## Project layout
+
+| Path | Contents |
+| --- | --- |
+| `RTCMLogger/` | Android app |
+| `RTCMLogger/libs/` | Prebuilt native libraries |
+| `native/` | C wrapper around RTKLIB (RTCM encoder and RTK server) |
+| `.github/workflows/` | GitHub Actions build |
+| `build_so.ps1`, `build_so.cmd` | Native build |
+
+## License
+
+The code of this project is released under the [MIT License](LICENSE).
+
+## Third-party code
+
+RTKLIB is distributed under the BSD 2-clause license; see
+[THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).

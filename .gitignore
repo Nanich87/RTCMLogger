@@ -1,0 +1,37 @@
+# Visual Studio / .NET
+.vs/
+.vscode/
+.idea/
+[Bb]in/
+[Oo]bj/
+*.user
+*.suo
+*.binlog
+TestResults/
+
+# Android packages and signing keys
+*.apk
+*.aab
+*.idsig
+*.keystore
+*.jks
+*.pfx
+
+# RTKLIB and the NDK are downloaded by build_so.ps1
+/third_party/
+
+# GNSS recordings: raw measurements reveal where they were made
+/logs/
+*.rtcm3
+*.diag.txt
+
+# RTKLIB config may contain NTRIP credentials
+rtk.conf
+
+# Secrets
+.env
+.env.*
+
+# OS
+Thumbs.db
+.DS_Store
