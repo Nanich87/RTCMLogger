@@ -3,7 +3,8 @@
 [Български](diag-phase.bg.md)
 
 What was found while adding the **Qualcomm DIAG measurements (root)** source. Everything here was measured in
-December 2026 on **one** phone, a Sony Xperia XZ Premium (G8142, MSM8998) with LineageOS and root. None of it comes
+December 2026 on a Sony Xperia XZ Premium (G8142, MSM8998) with LineageOS and root, and partly repeated on a Sony
+Xperia X (MSM8956). The numbers are for the XZ Premium unless the Xperia X is named. None of it comes
 from Qualcomm documentation: field meanings were worked out from the data and may be wrong for other modems.
 
 ## Summary
@@ -12,6 +13,7 @@ from Qualcomm documentation: field meanings were worked out from the data and ma
 - Next to a NEO-M8T with an RTK fix, the phone's FLOAT solution was **16 cm off horizontally and 8 cm vertically**
   (average of the final errors of three recordings, phone at rest, base 3 m away).
 - An independent live session with the corrected timing ended 7 cm off horizontally and 2 cm vertically after 10 minutes.
+- A Sony Xperia X, recorded for 20 minutes in the same place, ended **15 cm off horizontally and 9 cm vertically**.
 - There is **no reliable integer fix**, even when the true position is known.
 
 ## Where the phase is
@@ -31,6 +33,7 @@ The last 63 bytes of a satellite record are the same for all systems (little end
 | --- | --- | --- |
 | 0 | u16 | C/N0, 0.01 dB-Hz |
 | 2 | i16 | latency of the measurement, ms |
+| 5 | u16 | number of 20 ms intervals added up, normally 47 |
 | 7 | u32 | satellite time, whole ms |
 | 11 | f32 | satellite time, fraction of a ms |
 | 19 | f32 | range rate, m/s, positive when the range grows |
@@ -48,6 +51,9 @@ The last 63 bytes of a satellite record are the same for all systems (little end
 - **Code and phase belong to different moments.** The code is measured *latency* ms before the epoch. The phase is
   about **21 ms** older than the last bit edge (20.4–21.3 ms in three sessions). Being 2.3 ms wrong moved the height
   by about 30 cm, because the error is multiplied by the speed of every satellite.
+- **The code can move by 10 ms while the phase stays.** With 46 or 48 intervals instead of 47, the latency is 10 ms
+  shorter or longer for the code only. Rare on the XZ Premium, frequent on the Xperia X, where missing it caused false
+  jumps and a final error of about 70 cm.
 - **The clock bias in the header applies to the code only.**
 - **The slip counter is not enough.** It also moves while the phase is smooth. For a phone at rest, the change of the
   phase rate shows real jumps far better than Doppler does. Checked against the base over 20 minutes, false breaks
@@ -97,7 +103,30 @@ result should not be expected every time.
 | Phone | Android API | DIAG logs |
 | --- | --- | --- |
 | Sony Xperia XZ Premium (MSM8998) | no phase | phase on GPS, GLONASS and BeiDou |
+| Sony Xperia X (MSM8956) | measurements not supported | phase on GPS, GLONASS and BeiDou; no Galileo records |
 | OnePlus 7 (SM8150) | no phase, L1 + L5 code | same record layout, phase always 0 |
+
+### Sony Xperia X
+
+LineageOS 18.1 (Android 11), root through ADB. The recording was processed on a computer with the app's converter and
+RTKLIB (GPS and BeiDou), against the position known from the NEO-M8T. The phone was put back in the same place by hand,
+so a few centimetres may come from that.
+
+| Time from the start | Horizontal | Vertical |
+| --- | --- | --- |
+| 2 min | 22 cm | 19 cm |
+| 5 min | 1 cm | 18 cm |
+| 10 min | 9 cm | 7 cm |
+| 20 min | **15 cm** | **9 cm** |
+
+- The phase delay measured on GPS is 21.0 ± 0.1 ms, the same as on the XZ Premium.
+- The modem did not switch tracking off once in 20 minutes, although NV item 5596 is 1. The reason is not known.
+- The GLONASS phase does not fit the known position, by decimetres and more. The cause is unknown. The app computes with
+  GPS and BeiDou only in this mode.
+- The phone must be kept awake, otherwise seconds are missing. The app's service does that.
+- The app itself has not been run on this phone.
+
+### OnePlus 7
 
 On the OnePlus 7 the polarity bits are set, so the modem seems to track the carrier without giving out the phase. Setting
 NV item 7165 (GNSS OEM Feature Mask) to 0 did not change that, and it was restored.
