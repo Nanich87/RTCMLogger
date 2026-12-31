@@ -87,7 +87,8 @@ It takes the current RTKLIB `main`; the last checkout used here was commit
 **Qualcomm DIAG measurements (root)** reads the modem's measurement logs from `/dev/diag` through `su`,
 while the session runs. It selects which logs are sent and writes no modem settings. Turn
 **Code-only DGNSS** off to use the phase. It was worked out and tested on a Sony Xperia XZ
-Premium; a recording from a Sony Xperia X was checked on a computer (MSM8998, LineageOS); there GPS, GLONASS and BeiDou have phase on L1 and Galileo has code only.
+Premium (MSM8998, LineageOS); there GPS, GLONASS and BeiDou have phase on L1 and Galileo has code only.
+A recording from a Sony Xperia X was also checked, but the app itself has not been run on that phone.
 Other modems may use another record layout, or leave the phase out. In this mode the solution stays FLOAT:
 integer fixes were not reliable in the tests.
 
