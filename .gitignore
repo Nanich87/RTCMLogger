@@ -35,3 +35,6 @@ rtk.conf
 # OS
 Thumbs.db
 .DS_Store
+
+# build_test.sh
+build_test/

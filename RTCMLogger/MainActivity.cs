@@ -10,10 +10,17 @@ namespace RTCMLogger
     using Android.Views;
     using Android.Widget;
 
-    [Activity(Label = "@string/app_name", MainLauncher = true, Theme = "@style/AppTheme", WindowSoftInputMode = SoftInput.AdjustResize)]
+    [Activity(MainLauncher = true, Theme = "@style/AppTheme", LaunchMode = LaunchMode.SingleTop, WindowSoftInputMode = SoftInput.AdjustResize,
+        ConfigurationChanges = ConfigChanges.Orientation | ConfigChanges.ScreenSize | ConfigChanges.ScreenLayout | ConfigChanges.SmallestScreenSize | ConfigChanges.UiMode | ConfigChanges.Density | ConfigChanges.Keyboard | ConfigChanges.KeyboardHidden)]
     public class MainActivity : Activity, ILocationListener
     {
         const int ReqLocation = 1;
+
+        // free public caster of the Centipede RTK network; its login is public
+        const string DefaultEphHost = "caster.centipede.fr";
+        const string DefaultEphPort = "2101";
+        const string DefaultEphMount = "AGROEKIP";
+        const string DefaultEphLogin = "centipede";
         const int TcpPort = 5000;
 
         TextView _state;
@@ -27,16 +34,26 @@ namespace RTCMLogger
         Handler _ui;
         LocationManager _lm;
         AndroidGnssAdapter _adapter;
+        DiagGnssSource _diagSource;      // null when the measurements come from the Android API
+        bool _hasPhoneFix;
         RtcmStreamServer _server;
         RtkEngine _rtk;
         CompoundButton _chkRtk;
         CompoundButton _chkDgnss;
         CompoundButton _chkMock;
+        CompoundButton _chkMockRtk;
+        CompoundButton _chkDiagSource;
+        CompoundButton _chkStatic;
         MockLocationPublisher _mock;
         EditText _edHost;
         EditText _edPort;
         EditText _edMount;
         EditText _edEph;
+        CompoundButton _chkEphServer;
+        EditText _edEphHost;
+        EditText _edEphPort;
+        EditText _edEphUser;
+        EditText _edEphPass;
         EditText _edUser;
         EditText _edPass;
         string _rtkError;
@@ -71,6 +88,9 @@ namespace RTCMLogger
             _chkRtk = FindViewById<CompoundButton>(Resource.Id.chkRtk);
             _chkDgnss = FindViewById<CompoundButton>(Resource.Id.chkDgnss);
             _chkMock = FindViewById<CompoundButton>(Resource.Id.chkMock);
+            _chkMockRtk = FindViewById<CompoundButton>(Resource.Id.chkMockRtk);
+            _chkDiagSource = FindViewById<CompoundButton>(Resource.Id.chkDiagSource);
+            _chkStatic = FindViewById<CompoundButton>(Resource.Id.chkStatic);
             SetupCollapsible(Resource.Id.hdrDiag, _diag);
             SetupCollapsible(Resource.Id.hdrHelp, FindViewById<TextView>(Resource.Id.txtHelp));
             _edHost = FindViewById<EditText>(Resource.Id.edHost);
@@ -79,7 +99,15 @@ namespace RTCMLogger
             _edEph = FindViewById<EditText>(Resource.Id.edEph);
             _edUser = FindViewById<EditText>(Resource.Id.edUser);
             _edPass = FindViewById<EditText>(Resource.Id.edPass);
+            _chkEphServer = FindViewById<CompoundButton>(Resource.Id.chkEphServer);
+            _edEphHost = FindViewById<EditText>(Resource.Id.edEphHost);
+            _edEphPort = FindViewById<EditText>(Resource.Id.edEphPort);
+            _edEphUser = FindViewById<EditText>(Resource.Id.edEphUser);
+            _edEphPass = FindViewById<EditText>(Resource.Id.edEphPass);
+            MockLocationPublisher.RemoveLeftover((LocationManager)GetSystemService(LocationService));
             LoadPrefs();
+            ApplyEphServer(_chkEphServer.Checked);
+            _chkEphServer.CheckedChange += (s, e) => ApplyEphServer(e.IsChecked);
             _ui = new Handler(Looper.MainLooper);
             _toggle.Click += (s, e) =>
             {
@@ -102,12 +130,46 @@ namespace RTCMLogger
             _chkRtk.Checked = p.GetBoolean("enabled", false);
             _chkDgnss.Checked = p.GetBoolean("dgnss", true);
             _chkMock.Checked = p.GetBoolean("mock", false);
+            _chkMockRtk.Checked = p.GetBoolean("mockRtk", false);
+            _chkDiagSource.Checked = p.GetBoolean("diagSource", false);
+            _chkStatic.Checked = p.GetBoolean("static", false);
             _edHost.Text = p.GetString("host", string.Empty);
             _edPort.Text = p.GetString("port", "2101");
             _edMount.Text = p.GetString("mount", string.Empty);
             _edEph.Text = p.GetString("eph", string.Empty);
             _edUser.Text = p.GetString("user", string.Empty);
             _edPass.Text = p.GetString("pass", string.Empty);
+            _chkEphServer.Checked = p.GetBoolean("ephServer", true);
+            _edEphHost.Text = p.GetString("ephHost", string.Empty);
+            _edEphPort.Text = p.GetString("ephPort", "2101");
+            _edEphUser.Text = p.GetString("ephUser", string.Empty);
+            _edEphPass.Text = p.GetString("ephPass", string.Empty);
+        }
+
+        void ApplyEphServer(bool show)
+        {
+            if (show && string.IsNullOrWhiteSpace(_edEphHost.Text))
+            {
+                _edEphHost.Text = DefaultEphHost;
+                _edEphPort.Text = DefaultEphPort;
+                _edEph.Text = DefaultEphMount;
+                _edEphUser.Text = DefaultEphLogin;
+                _edEphPass.Text = DefaultEphLogin;
+            }
+            else if (!show && _edEph.Text == DefaultEphMount)
+            {
+                // the field now means a mountpoint on the base caster, which has no such stream
+                _edEph.Text = string.Empty;
+            }
+            else if (show && string.IsNullOrWhiteSpace(_edEph.Text) && _edEphHost.Text == DefaultEphHost)
+            {
+                _edEph.Text = DefaultEphMount;
+            }
+
+            ViewStates v = show ? ViewStates.Visible : ViewStates.Gone;
+            FindViewById<View>(Resource.Id.grpEphHost).Visibility = v;
+            FindViewById<View>(Resource.Id.grpEphLogin).Visibility = v;
+            _edEph.Hint = show ? "MOUNT" : "optional, same caster";
         }
 
         void SavePrefs()
@@ -116,26 +178,46 @@ namespace RTCMLogger
             e.PutBoolean("enabled", _chkRtk.Checked);
             e.PutBoolean("dgnss", _chkDgnss.Checked);
             e.PutBoolean("mock", _chkMock.Checked);
+            e.PutBoolean("mockRtk", _chkMockRtk.Checked);
+            e.PutBoolean("diagSource", _chkDiagSource.Checked);
+            e.PutBoolean("static", _chkStatic.Checked);
             e.PutString("host", _edHost.Text);
             e.PutString("port", _edPort.Text);
             e.PutString("mount", _edMount.Text);
             e.PutString("eph", _edEph.Text);
             e.PutString("user", _edUser.Text);
             e.PutString("pass", _edPass.Text);
+            e.PutBoolean("ephServer", _chkEphServer.Checked);
+            e.PutString("ephHost", _edEphHost.Text);
+            e.PutString("ephPort", _edEphPort.Text);
+            e.PutString("ephUser", _edEphUser.Text);
+            e.PutString("ephPass", _edEphPass.Text);
             e.Apply();
         }
 
-        string BuildBasePath(string mountText)
+        /// <summary>Ephemeris stream path, or null when no ephemeris stream is configured.</summary>
+        string BuildEphPath()
         {
-            string host = (_edHost.Text ?? string.Empty).Trim();
-            string port = (_edPort.Text ?? string.Empty).Trim();
-            string mount = (mountText ?? string.Empty).Trim().TrimStart('/');
-            string user = (_edUser.Text ?? string.Empty).Trim();
-            string pass = _edPass.Text ?? string.Empty;
+            if (_chkEphServer.Checked)
+            {
+                // own login only: the base credentials must not be sent to another server
+                return BuildNtripPath("Ephemeris server", _edEphHost, _edEphPort, _edEph, _edEphUser, _edEphPass);
+            }
+
+            return string.IsNullOrWhiteSpace(_edEph.Text) ? null : BuildNtripPath("NTRIP", _edHost, _edPort, _edEph, _edUser, _edPass);
+        }
+
+        static string BuildNtripPath(string name, EditText edHost, EditText edPort, EditText edMount, EditText edUser, EditText edPass)
+        {
+            string host = (edHost.Text ?? string.Empty).Trim();
+            string port = (edPort.Text ?? string.Empty).Trim();
+            string mount = (edMount.Text ?? string.Empty).Trim().TrimStart('/');
+            string user = (edUser.Text ?? string.Empty).Trim();
+            string pass = edPass.Text ?? string.Empty;
 
             if (host.Length == 0 || mount.Length == 0)
             {
-                throw new InvalidOperationException("NTRIP host and mountpoint are required");
+                throw new InvalidOperationException(name + " host and mountpoint are required");
             }
 
             if (port.Length == 0)
@@ -165,10 +247,15 @@ namespace RTCMLogger
                 {
                     _conf = conf;
                 }
+                else if (_chkDiagSource.Checked || _chkStatic.Checked)
+                {
+                    _conf = Path.Combine(FilesDir.AbsolutePath, "rtk_auto.conf");
+                    File.WriteAllText(_conf, RtkConfig.Build(_chkDiagSource.Checked, _chkStatic.Checked, _chkDgnss.Checked));
+                }
 
                 _rtk = new RtkEngine();
-                string eph = (_edEph.Text ?? string.Empty).Trim().Length > 0 ? BuildBasePath(_edEph.Text) : null;
-                _rtk.Start(_conf, TcpPort, BuildBasePath(_edMount.Text), eph, _chkDgnss.Checked);
+                string basePath = BuildNtripPath("NTRIP", _edHost, _edPort, _edMount, _edUser, _edPass);
+                _rtk.Start(_conf, TcpPort, basePath, BuildEphPath(), _chkDgnss.Checked);
             }
             catch (Exception ex)
             {
@@ -194,7 +281,14 @@ namespace RTCMLogger
                 _error = null;
                 _waiting = true;
                 Render();
-                RequestPermissions(new[] { Manifest.Permission.AccessFineLocation, Manifest.Permission.AccessCoarseLocation }, ReqLocation);
+                var wanted = new List<string> { Manifest.Permission.AccessFineLocation, Manifest.Permission.AccessCoarseLocation };
+                if (OperatingSystem.IsAndroidVersionAtLeast(33))
+                {
+                    // only shows the "running" notification; the session works without it
+                    wanted.Add(Manifest.Permission.PostNotifications);
+                }
+
+                RequestPermissions(wanted.ToArray(), ReqLocation);
                 return;
             }
 
@@ -206,13 +300,29 @@ namespace RTCMLogger
 
                 _server = new RtcmStreamServer(TcpPort, _path);
                 StartRtk(dir);
-                _mock = _chkMock.Checked ? new MockLocationPublisher((LocationManager)GetSystemService(LocationService)) : null;
+                _mock = _chkMock.Checked ? new MockLocationPublisher((LocationManager)GetSystemService(LocationService), _chkMockRtk.Checked) : null;
+                _hasPhoneFix = false;
+                SavePrefs();
+                SessionService.Start(this);
                 _adapter = new AndroidGnssAdapter();
-                _adapter.RtcmReady += data =>
+                RtcmStreamServer server = _server;
+                Action<byte[]> send = data =>
                 {
                     Interlocked.Add(ref _bytes, data.Length);
-                    _server.Send(data);
+                    server.Send(data);
                 };
+
+                if (_chkDiagSource.Checked)
+                {
+                    // the Android request below still runs: it keeps the receiver in full tracking
+                    _diagSource = new DiagGnssSource(this);
+                    _diagSource.RtcmReady += send;
+                    _diagSource.Start();
+                }
+                else
+                {
+                    _adapter.RtcmReady += send;
+                }
 
                 _lm = (LocationManager)GetSystemService(LocationService);
                 // keep the GNSS engine running (like Google's GnssLogger) and show the phone's own fix for comparison
@@ -284,6 +394,24 @@ namespace RTCMLogger
 
             try
             {
+                _diagSource?.Dispose();
+            }
+            catch
+            {
+            }
+
+            _diagSource = null;
+
+            try
+            {
+                SessionService.Stop(this);
+            }
+            catch
+            {
+            }
+
+            try
+            {
                 _server?.Dispose();
             }
             catch
@@ -304,7 +432,8 @@ namespace RTCMLogger
 
             if (_mock != null && _rtk != null && _rtk.TryGetSolution(out RtkwSolution ms))
             {
-                _mock.Update(ms);
+                // a VRS caster needs the phone's own position before it can send anything
+                _mock.Update(ms, _hasPhoneFix);
             }
 
             Render();
@@ -317,13 +446,17 @@ namespace RTCMLogger
             _ui.PostDelayed(Tick, 1000);
         }
 
+        string SourceMode => _diagSource != null ? _diagSource.Status + "; Android: " + _adapter.RegisterMode : _adapter.RegisterMode;
+
+        string SourceDiag => _diagSource != null ? _diagSource.Diag : _adapter.Diag;
+
         void SaveDiag()
         {
             try
             {
                 if (_adapter != null && _path != null)
                 {
-                    File.WriteAllText(_path + ".diag.txt", "mode: " + _adapter.RegisterMode + "\n" + _adapter.Diag);
+                    File.WriteAllText(_path + ".diag.txt", "mode: " + SourceMode + "\n" + SourceDiag);
                 }
             }
             catch
@@ -390,7 +523,7 @@ namespace RTCMLogger
             (_toggle.Background.Mutate() as RippleDrawable)?.GetDrawable(0)?.Mutate().SetTint(GetColor(_running ? Resource.Color.stop : Resource.Color.start));
 
             // settings can't change while a session runs
-            foreach (View v in new View[] { _edHost, _edPort, _edMount, _edEph, _edUser, _edPass, _chkRtk, _chkDgnss, _chkMock })
+            foreach (View v in new View[] { _edHost, _edPort, _edMount, _edEph, _edUser, _edPass, _chkEphServer, _edEphHost, _edEphPort, _edEphUser, _edEphPass, _chkRtk, _chkDgnss, _chkMock, _chkMockRtk, _chkDiagSource, _chkStatic })
             {
                 v.Enabled = !_running;
                 v.Alpha = _running ? 0.55f : 1f;
@@ -413,11 +546,25 @@ namespace RTCMLogger
                 err.AppendLine("GNSS: " + _adapter.LastError);
             }
 
+            if (_diagSource?.LastError != null)
+            {
+                err.AppendLine("DIAG: " + _diagSource.LastError);
+            }
+
             RtkwSolution r = default;
             bool hasSol = _rtk != null && _rtk.TryGetSolution(out r);
             if (hasSol && r.BaseObs > 0 && r.NavMsgs == 0)
             {
-                err.AppendLine("Base mountpoint sends no ephemeris (RTCM 1019/1020/1045/1046) – no solution is possible. Set an ephemeris mountpoint.");
+                bool ephSet = _chkEphServer.Checked || !string.IsNullOrWhiteSpace(_edEph.Text);
+                err.AppendLine(ephSet
+                    ? "No ephemeris received yet (RTCM 1019/1020/1045/1046) – no solution is possible. If this persists, check the ephemeris settings."
+                    : "Base mountpoint sends no ephemeris (RTCM 1019/1020/1045/1046) – no solution is possible. Set an ephemeris mountpoint or server.");
+            }
+
+            // a base sends its position every 5-30 s; without it only the phone's own solution is possible
+            if (hasSol && r.BaseObs > 45 && r.NavMsgs > 0 && r.Baseline == 0 && (r.Stat == 0 || r.Stat == 5))
+            {
+                err.AppendLine("The base sends no position (RTCM 1005/1006) – no RTK solution is possible.");
             }
 
             _errors.Text = err.ToString().TrimEnd();
@@ -470,14 +617,14 @@ namespace RTCMLogger
                 return;
             }
 
-            _valEpochs.Text = _adapter.EpochsSent.ToString();
-            _valSignals.Text = _adapter.LastSignalCount.ToString();
+            _valEpochs.Text = (_diagSource != null ? _diagSource.EpochsSent : _adapter.EpochsSent).ToString();
+            _valSignals.Text = (_diagSource != null ? _diagSource.LastSignalCount : _adapter.LastSignalCount).ToString();
             _valClients.Text = (_server?.ClientCount ?? 0).ToString();
 
             var sb = new System.Text.StringBuilder();
             sb.AppendLine($"logged  {FormatBytes(Interlocked.Read(ref _bytes))}");
             sb.AppendLine($"tcp     port {TcpPort}");
-            sb.AppendLine($"gnss    {_adapter.RegisterMode}");
+            sb.AppendLine($"gnss    {SourceMode}");
             if (_mock != null)
             {
                 sb.AppendLine($"mock    {_mock.Status}");
@@ -516,7 +663,7 @@ namespace RTCMLogger
 
             if (_adapter != null)
             {
-                sb.Append(_adapter.Diag);
+                sb.Append(SourceDiag);
             }
 
             if (_path != null)
@@ -566,7 +713,11 @@ namespace RTCMLogger
         // ILocationListener
         public void OnLocationChanged(Location location)
         {
-            _lastFix = $"{location.Latitude:F6}, {location.Longitude:F6}  ±{location.Accuracy:F1} m";
+            if (!location.IsFromMockProvider)
+            {
+                _hasPhoneFix = true;
+                _lastFix = $"{location.Latitude:F6}, {location.Longitude:F6}  ±{location.Accuracy:F1} m";
+            }
 
             // the NTRIP caster (VRS / nearest base) drops clients that never report a position
             try

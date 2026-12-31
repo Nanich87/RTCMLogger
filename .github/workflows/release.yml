@@ -41,7 +41,7 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: microsoft
-          java-version: '17'
+          java-version: '21'
 
       - name: Unpack and check the signing key
         env:
@@ -57,10 +57,10 @@ jobs:
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 11.0.x
 
-      - name: Select the .NET 9 SDK
-        run: dotnet new globaljson --sdk-version 9.0.100 --roll-forward latestFeature
+      - name: Select the .NET 11 SDK
+        run: dotnet new globaljson --sdk-version 11.0.100 --roll-forward latestFeature
 
       - name: Install the Android workload
         run: dotnet workload install android
@@ -79,7 +79,7 @@ jobs:
             -p:AndroidSigningKeyAlias="$KEY_ALIAS" \
             -p:AndroidSigningStorePass=env:KEYSTORE_PASSWORD -p:AndroidSigningKeyPass=env:KEY_PASSWORD
           mkdir artifacts
-          cp RTCMLogger/bin/Release/net9.0-android/*-Signed.apk "artifacts/RTCMLogger-$VERSION.apk"
+          cp RTCMLogger/bin/Release/net11.0-android/*-Signed.apk "artifacts/RTCMLogger-$VERSION.apk"
 
       - name: Remove the signing key
         if: always()

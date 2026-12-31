@@ -16,6 +16,7 @@ namespace RTCMLogger
         const double StaleSeconds = 5.0;
 
         readonly LocationManager _lm;
+        readonly bool _rtkOnly;
         bool _installed;
         double _lastTow = -1;
         DateTime _lastChange = DateTime.MinValue;
@@ -24,12 +25,31 @@ namespace RTCMLogger
 
         public string Status { get; private set; } = "off";
 
-        public MockLocationPublisher(LocationManager lm)
+        /// <param name="rtkOnly">Publish only FLOAT and FIX, and keep the phone's own GPS away from other apps in between.</param>
+        public MockLocationPublisher(LocationManager lm, bool rtkOnly = false)
         {
             _lm = lm;
+            _rtkOnly = rtkOnly;
         }
 
-        public void Update(RtkwSolution s)
+        /// <summary>
+        /// Android keeps a test provider when the app that made it is killed, which would leave the whole
+        /// phone without GPS. Called when the app starts.
+        /// </summary>
+        public static void RemoveLeftover(LocationManager lm)
+        {
+            try
+            {
+                lm.RemoveTestProvider(Provider);
+            }
+            catch (Exception)
+            {
+                // not the mock location app, or nothing to remove
+            }
+        }
+
+        /// <param name="mayHold">False while the session still needs the phone's own position.</param>
+        public void Update(RtkwSolution s, bool mayHold = true)
         {
             try
             {
@@ -41,6 +61,18 @@ namespace RTCMLogger
                 }
 
                 bool fresh = s.Stat != 0 && (now - _lastChange).TotalSeconds < StaleSeconds;
+                if (_rtkOnly && !(fresh && (s.Stat == 1 || s.Stat == 2)))
+                {
+                    if (mayHold)
+                    {
+                        Install();
+                    }
+
+                    Status = "waiting for FLOAT or FIX";
+
+                    return;
+                }
+
                 if (!fresh)
                 {
                     Remove();

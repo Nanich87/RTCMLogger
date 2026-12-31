@@ -14,8 +14,10 @@ phone with an embedded [RTKLIB](https://github.com/rtklibexplorer/RTKLIB) engine
 - Recording to an `.rtcm3` file, with a `.diag.txt` file of signal statistics
 - Live RTCM 3 stream over TCP port 5000, e.g. for RTKNAVI
 - On-device positioning with corrections from an NTRIP caster: kinematic RTK or code-only DGNSS
-- Optional separate ephemeris mountpoint on the same caster
+- Optional separate ephemeris stream, from the same caster or from another server
 - Optional publishing of the solution as Android's mock GPS location
+- Keeps working while another app is on the screen
+- Experimental: carrier phase from the diagnostic port of a Qualcomm modem, for rooted phones whose Android API reports none
 
 Results depend on the phone: many models report no usable carrier phase, in which
 case only the code-only DGNSS mode is useful.
@@ -27,7 +29,7 @@ Get the signed APK from the [latest release](https://github.com/Nanich87/RTCMLog
 ## Requirements
 
 - Android 7.0 (API 24) or newer, on a phone that exposes raw GNSS measurements
-- .NET 9 SDK with the `android` workload, or Visual Studio 2022 with the .NET mobile workload
+- .NET 11 SDK with the `android` workload and JDK 21, or Visual Studio 2026 with the .NET mobile workload
 - Only to rebuild the native library: Windows and Android NDK r18 or newer
 
 ## Build
@@ -72,7 +74,26 @@ It takes the current RTKLIB `main`; the last checkout used here was commit
 2. For on-device positioning, enable **Compute RTK on the phone** and fill in the NTRIP
    host, port, mountpoint, user and password. The user and password must not contain `@` or `:`.
 3. If the base sends no ephemeris (RTCM 1019/1020/1045/1046), set an ephemeris mountpoint.
+   If it is on another server, enable **Separate ephemeris server** and fill in that server's host, port and login.
+   By default this is `AGROEKIP` (Bulgaria) on the free [Centipede](https://docs.centipede.fr/) caster; turn it off
+   if the base sends ephemeris itself.
 4. For mock location, select the app under *Developer options > Select mock location app*.
+   **Mock: only FLOAT and FIX** leaves other apps without a position until RTK has one, instead of
+   letting them fall back to the phone's own GPS.
+5. **Phone is not moving** computes one point per session. Stop and start again at the next point.
+
+### Qualcomm DIAG measurements
+
+**Qualcomm DIAG measurements (root)** reads the modem's measurement logs from `/dev/diag` through `su`,
+while the session runs. It selects which logs are sent and writes no modem settings. Turn
+**Code-only DGNSS** off to use the phase. It was worked out and tested on one phone only, a Sony Xperia
+XZ Premium (MSM8998, LineageOS); there GPS, GLONASS and BeiDou have phase on L1 and Galileo has code only.
+Other modems may use another record layout, or leave the phase out. In this mode the solution stays FLOAT:
+integer fixes were not reliable in the tests.
+
+The record format, the timing and the measured accuracy are described in [docs/diag-phase.md](docs/diag-phase.md).
+
+### Processing options
 
 An RTKLIB configuration file named `rtk.conf` in the app's external files directory
 replaces the built-in processing defaults.
