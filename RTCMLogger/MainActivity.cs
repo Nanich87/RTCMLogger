@@ -37,6 +37,11 @@ namespace RTCMLogger
         EditText _edPort;
         EditText _edMount;
         EditText _edEph;
+        CompoundButton _chkEphServer;
+        EditText _edEphHost;
+        EditText _edEphPort;
+        EditText _edEphUser;
+        EditText _edEphPass;
         EditText _edUser;
         EditText _edPass;
         string _rtkError;
@@ -79,7 +84,14 @@ namespace RTCMLogger
             _edEph = FindViewById<EditText>(Resource.Id.edEph);
             _edUser = FindViewById<EditText>(Resource.Id.edUser);
             _edPass = FindViewById<EditText>(Resource.Id.edPass);
+            _chkEphServer = FindViewById<CompoundButton>(Resource.Id.chkEphServer);
+            _edEphHost = FindViewById<EditText>(Resource.Id.edEphHost);
+            _edEphPort = FindViewById<EditText>(Resource.Id.edEphPort);
+            _edEphUser = FindViewById<EditText>(Resource.Id.edEphUser);
+            _edEphPass = FindViewById<EditText>(Resource.Id.edEphPass);
+            _chkEphServer.CheckedChange += (s, e) => ShowEphServer(e.IsChecked);
             LoadPrefs();
+            ShowEphServer(_chkEphServer.Checked);
             _ui = new Handler(Looper.MainLooper);
             _toggle.Click += (s, e) =>
             {
@@ -108,6 +120,19 @@ namespace RTCMLogger
             _edEph.Text = p.GetString("eph", string.Empty);
             _edUser.Text = p.GetString("user", string.Empty);
             _edPass.Text = p.GetString("pass", string.Empty);
+            _chkEphServer.Checked = p.GetBoolean("ephServer", false);
+            _edEphHost.Text = p.GetString("ephHost", string.Empty);
+            _edEphPort.Text = p.GetString("ephPort", "2101");
+            _edEphUser.Text = p.GetString("ephUser", string.Empty);
+            _edEphPass.Text = p.GetString("ephPass", string.Empty);
+        }
+
+        void ShowEphServer(bool show)
+        {
+            ViewStates v = show ? ViewStates.Visible : ViewStates.Gone;
+            FindViewById<View>(Resource.Id.grpEphHost).Visibility = v;
+            FindViewById<View>(Resource.Id.grpEphLogin).Visibility = v;
+            _edEph.Hint = show ? "MOUNT" : "optional, same caster";
         }
 
         void SavePrefs()
@@ -122,20 +147,37 @@ namespace RTCMLogger
             e.PutString("eph", _edEph.Text);
             e.PutString("user", _edUser.Text);
             e.PutString("pass", _edPass.Text);
+            e.PutBoolean("ephServer", _chkEphServer.Checked);
+            e.PutString("ephHost", _edEphHost.Text);
+            e.PutString("ephPort", _edEphPort.Text);
+            e.PutString("ephUser", _edEphUser.Text);
+            e.PutString("ephPass", _edEphPass.Text);
             e.Apply();
         }
 
-        string BuildBasePath(string mountText)
+        /// <summary>Ephemeris stream path, or null when no ephemeris stream is configured.</summary>
+        string BuildEphPath()
         {
-            string host = (_edHost.Text ?? string.Empty).Trim();
-            string port = (_edPort.Text ?? string.Empty).Trim();
-            string mount = (mountText ?? string.Empty).Trim().TrimStart('/');
-            string user = (_edUser.Text ?? string.Empty).Trim();
-            string pass = _edPass.Text ?? string.Empty;
+            if (_chkEphServer.Checked)
+            {
+                // own login only: the base credentials must not be sent to another server
+                return BuildNtripPath("Ephemeris server", _edEphHost, _edEphPort, _edEph, _edEphUser, _edEphPass);
+            }
+
+            return string.IsNullOrWhiteSpace(_edEph.Text) ? null : BuildNtripPath("NTRIP", _edHost, _edPort, _edEph, _edUser, _edPass);
+        }
+
+        static string BuildNtripPath(string name, EditText edHost, EditText edPort, EditText edMount, EditText edUser, EditText edPass)
+        {
+            string host = (edHost.Text ?? string.Empty).Trim();
+            string port = (edPort.Text ?? string.Empty).Trim();
+            string mount = (edMount.Text ?? string.Empty).Trim().TrimStart('/');
+            string user = (edUser.Text ?? string.Empty).Trim();
+            string pass = edPass.Text ?? string.Empty;
 
             if (host.Length == 0 || mount.Length == 0)
             {
-                throw new InvalidOperationException("NTRIP host and mountpoint are required");
+                throw new InvalidOperationException(name + " host and mountpoint are required");
             }
 
             if (port.Length == 0)
@@ -167,8 +209,8 @@ namespace RTCMLogger
                 }
 
                 _rtk = new RtkEngine();
-                string eph = (_edEph.Text ?? string.Empty).Trim().Length > 0 ? BuildBasePath(_edEph.Text) : null;
-                _rtk.Start(_conf, TcpPort, BuildBasePath(_edMount.Text), eph, _chkDgnss.Checked);
+                string basePath = BuildNtripPath("NTRIP", _edHost, _edPort, _edMount, _edUser, _edPass);
+                _rtk.Start(_conf, TcpPort, basePath, BuildEphPath(), _chkDgnss.Checked);
             }
             catch (Exception ex)
             {
@@ -390,7 +432,7 @@ namespace RTCMLogger
             (_toggle.Background.Mutate() as RippleDrawable)?.GetDrawable(0)?.Mutate().SetTint(GetColor(_running ? Resource.Color.stop : Resource.Color.start));
 
             // settings can't change while a session runs
-            foreach (View v in new View[] { _edHost, _edPort, _edMount, _edEph, _edUser, _edPass, _chkRtk, _chkDgnss, _chkMock })
+            foreach (View v in new View[] { _edHost, _edPort, _edMount, _edEph, _edUser, _edPass, _chkEphServer, _edEphHost, _edEphPort, _edEphUser, _edEphPass, _chkRtk, _chkDgnss, _chkMock })
             {
                 v.Enabled = !_running;
                 v.Alpha = _running ? 0.55f : 1f;
@@ -417,7 +459,10 @@ namespace RTCMLogger
             bool hasSol = _rtk != null && _rtk.TryGetSolution(out r);
             if (hasSol && r.BaseObs > 0 && r.NavMsgs == 0)
             {
-                err.AppendLine("Base mountpoint sends no ephemeris (RTCM 1019/1020/1045/1046) – no solution is possible. Set an ephemeris mountpoint.");
+                bool ephSet = _chkEphServer.Checked || !string.IsNullOrWhiteSpace(_edEph.Text);
+                err.AppendLine(ephSet
+                    ? "No ephemeris received yet (RTCM 1019/1020/1045/1046) – no solution is possible. If this persists, check the ephemeris settings."
+                    : "Base mountpoint sends no ephemeris (RTCM 1019/1020/1045/1046) – no solution is possible. Set an ephemeris mountpoint or server.");
             }
 
             _errors.Text = err.ToString().TrimEnd();

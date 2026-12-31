@@ -14,7 +14,7 @@ phone with an embedded [RTKLIB](https://github.com/rtklibexplorer/RTKLIB) engine
 - Recording to an `.rtcm3` file, with a `.diag.txt` file of signal statistics
 - Live RTCM 3 stream over TCP port 5000, e.g. for RTKNAVI
 - On-device positioning with corrections from an NTRIP caster: kinematic RTK or code-only DGNSS
-- Optional separate ephemeris mountpoint on the same caster
+- Optional separate ephemeris stream, from the same caster or from another server
 - Optional publishing of the solution as Android's mock GPS location
 
 Results depend on the phone: many models report no usable carrier phase, in which
@@ -27,7 +27,7 @@ Get the signed APK from the [latest release](https://github.com/Nanich87/RTCMLog
 ## Requirements
 
 - Android 7.0 (API 24) or newer, on a phone that exposes raw GNSS measurements
-- .NET 9 SDK with the `android` workload, or Visual Studio 2022 with the .NET mobile workload
+- .NET 11 SDK with the `android` workload and JDK 21, or Visual Studio 2026 with the .NET mobile workload
 - Only to rebuild the native library: Windows and Android NDK r18 or newer
 
 ## Build
@@ -72,6 +72,7 @@ It takes the current RTKLIB `main`; the last checkout used here was commit
 2. For on-device positioning, enable **Compute RTK on the phone** and fill in the NTRIP
    host, port, mountpoint, user and password. The user and password must not contain `@` or `:`.
 3. If the base sends no ephemeris (RTCM 1019/1020/1045/1046), set an ephemeris mountpoint.
+   If it is on another server, enable **Separate ephemeris server** and fill in that server's host, port and login.
 4. For mock location, select the app under *Developer options > Select mock location app*.
 
 An RTKLIB configuration file named `rtk.conf` in the app's external files directory

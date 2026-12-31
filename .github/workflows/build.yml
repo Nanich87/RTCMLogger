@@ -23,15 +23,15 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: microsoft
-          java-version: '17'
+          java-version: '21'
 
       - uses: actions/setup-dotnet@v6
         with:
-          dotnet-version: 9.0.x
+          dotnet-version: 11.0.x
 
       # keep a newer preinstalled SDK from being picked
-      - name: Select the .NET 9 SDK
-        run: dotnet new globaljson --sdk-version 9.0.100 --roll-forward latestFeature
+      - name: Select the .NET 11 SDK
+        run: dotnet new globaljson --sdk-version 11.0.100 --roll-forward latestFeature
 
       - name: Install the Android workload
         run: dotnet workload install android
