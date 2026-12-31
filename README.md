@@ -91,6 +91,8 @@ XZ Premium (MSM8998, LineageOS); there GPS, GLONASS and BeiDou have phase on L1 
 Other modems may use another record layout, or leave the phase out. In this mode the solution stays FLOAT:
 integer fixes were not reliable in the tests.
 
+The record format, the timing and the measured accuracy are described in [docs/diag-phase.md](docs/diag-phase.md).
+
 ### Processing options
 
 An RTKLIB configuration file named `rtk.conf` in the app's external files directory
