@@ -352,9 +352,19 @@
                     android:background="@color/divider" />
 
                 <Switch
+                    android:id="@+id/chkDiagSource"
+                    style="@style/Toggle"
+                    android:text="Qualcomm DIAG measurements (root)" />
+
+                <Switch
                     android:id="@+id/chkRtk"
                     style="@style/Toggle"
                     android:text="Compute RTK on the phone" />
+
+                <Switch
+                    android:id="@+id/chkStatic"
+                    style="@style/Toggle"
+                    android:text="Phone is not moving (one point per session)" />
 
                 <Switch
                     android:id="@+id/chkDgnss"
@@ -365,6 +375,11 @@
                     android:id="@+id/chkMock"
                     style="@style/Toggle"
                     android:text="Publish as mock location" />
+
+                <Switch
+                    android:id="@+id/chkMockRtk"
+                    style="@style/Toggle"
+                    android:text="Mock: only FLOAT and FIX" />
             </LinearLayout>
 
             <!-- Diagnostics (collapsible) -->
