@@ -92,6 +92,10 @@ namespace RTCMLogger
     {
         /// <summary>The phase belongs to this long before the bit edge of the code measurement (20.4-21.3 ms in three sessions).</summary>
         const double PhaseDelayMs = 21.0;
+
+        // 20 ms intervals added up by the modem: 47 of 50 in a normal second
+        const int IntervalsPerSecond = 50;
+        const int UsualIntervals = 47;
         const double SpeedOfLight = 299792458.0;
 
         const int StateTracking = 5;
@@ -286,8 +290,12 @@ namespace RTCMLogger
             // the Galileo phase still jumps, so it is not used
             if (whole != 0 && sys != RtkwMeas.SysGal)
             {
+                // The code moves to another half of the 20 ms bit in steps of 10 ms and one interval more or
+                // less than usual; the phase stays where it was.
+                int extraIntervals = U16(q, 5) % IntervalsPerSecond - UsualIntervals;
+                double phaseLatencyMs = Math.Abs(extraIntervals) == 1 ? latencyMs - 10 * extraIntervals : latencyMs;
                 o.HasPhase = true;
-                o.PhaseM = -cycles * o.Wavelength + speed * (latencyMs + bitFracMs + PhaseDelayMs) * 1e-3;
+                o.PhaseM = -cycles * o.Wavelength + speed * (phaseLatencyMs + bitFracMs + PhaseDelayMs) * 1e-3;
             }
 
             Count(Name(sys) + " received");
